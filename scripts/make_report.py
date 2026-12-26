@@ -32,7 +32,7 @@ def build():
         with open(OUT_FILE, "w", encoding="utf-8") as fh:
             fh.write("<h1>PolicyPal report</h1><p>No queries logged yet.</p>")
         print(f"No data yet. Wrote empty report to {OUT_FILE}.")
-        return
+        return OUT_FILE
 
     s = summarize(rows)
     n = s["count"]
@@ -97,6 +97,7 @@ def build():
     with open(OUT_FILE, "w", encoding="utf-8") as fh:
         fh.write(html)
     print(f"Wrote {OUT_FILE} ({n} queries).")
+    return OUT_FILE
 
 
 if __name__ == "__main__":

@@ -53,16 +53,21 @@ class _Rec:
 def record_query(question: str):
     rec = _Rec(question)
     start = time.perf_counter()
+    cancelled = False
     try:
         yield rec
+    except GeneratorExit:  # the user pressed Stop mid-stream; not a query worth measuring
+        cancelled = True
+        raise
     except Exception as exc:  # noqa: BLE001 — we want every failure logged
         rec.row["error"] = str(exc)
         raise
     finally:
         rec.row["latency_ms"] = round((time.perf_counter() - start) * 1000, 1)
-        os.makedirs(LOG_DIR, exist_ok=True)
-        with open(LOG_FILE, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec.row) + "\n")
+        if not cancelled:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            with open(LOG_FILE, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec.row) + "\n")
 
 
 def read_log():
@@ -73,7 +78,7 @@ def read_log():
 
 
 def summarize(rows: list[dict]) -> dict:
-    """The headline numbers, shared by the Streamlit tab and the HTML report."""
+    """The headline numbers, shared by the Reports screen and the HTML report."""
     lats = sorted(r["latency_ms"] for r in rows if r.get("latency_ms") is not None)
     return {
         "count": len(rows),

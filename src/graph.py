@@ -5,6 +5,7 @@
                                       +-> rewrite_query -> retrieve            +-> rewrite_query
                                       +-> web_search -> generate
 """
+import os
 from functools import lru_cache
 
 from langgraph.graph import StateGraph, START, END
@@ -65,25 +66,60 @@ def build_graph():
     return g.compile()
 
 
-def answer(question: str, on_step=None) -> dict:
-    """Run the graph once and return a clean result dict.
+def _detail(node: str, update: dict) -> dict:
+    """The one fact worth showing about a finished step."""
+    if node in ("retrieve", "grade_documents", "web_search"):
+        return {"passages": len(update.get("documents", []))}
+    if node == "rewrite_query":
+        return {"question": update["question"]}
+    if node == "grade_answer":
+        return {"grounded": update["grounded"]}
+    return {}
 
-    on_step, if given, is called with the node path so far after each node finishes.
+
+def stream_answer(question: str):
+    """Run the graph, yielding {"type": "start" | "finish", "node": ...} events as it goes.
+
+    The last event is {"type": "result", "result": {...}}.
     """
-    final = {"question": question, "original_question": question, "retries": 0, "path": []}
-    for final in build_graph().stream(final, stream_mode="values"):
-        if on_step and final["path"]:
-            on_step(final["path"])
-    docs = final.get("documents", [])
-    return {
-        "answer": final.get("generation", ""),
-        "sources": sorted({source_label(d) for d in docs}),
-        "contexts": [d.page_content for d in docs],
-        "path": final["path"],
-        "web_used": final.get("web_used", False),
-        "retries": final["retries"],
-        "grounded": final.get("grounded", True),
+    state = {"question": question, "original_question": question, "retries": 0, "path": []}
+    for mode, data in build_graph().stream(state, stream_mode=["tasks", "values"]):
+        if mode == "values":
+            state = data
+        elif "result" in data:
+            yield {"type": "finish", "node": data["name"], **_detail(data["name"], dict(data["result"]))}
+        else:
+            yield {"type": "start", "node": data["name"]}
+
+    docs = state.get("documents", [])
+    yield {
+        "type": "result",
+        "result": {
+            "answer": state.get("generation", ""),
+            "sources": sorted({source_label(d) for d in docs}),
+            "passages": [
+                {
+                    "label": source_label(d),
+                    "source": os.path.basename(str(d.metadata.get("source", ""))),
+                    "page": d.metadata["page"] + 1 if "page" in d.metadata else None,
+                    "text": d.page_content,
+                }
+                for d in docs
+            ],
+            "path": state["path"],
+            "web_used": state.get("web_used", False),
+            "retries": state["retries"],
+            "grounded": state.get("grounded", True),
+            "checked": state.get("checked", True),
+        },
     }
+
+
+def answer(question: str) -> dict:
+    """Run the graph once and return the result dict."""
+    for event in stream_answer(question):
+        pass
+    return event["result"]
 
 
 if __name__ == "__main__":
@@ -92,6 +128,6 @@ if __name__ == "__main__":
 
     try:
         result = answer(" ".join(sys.argv[1:]) or "What does this policy cover?")
-        pprint({k: v for k, v in result.items() if k != "contexts"})
+        pprint({k: v for k, v in result.items() if k != "passages"})
     except ConfigError as exc:
         sys.exit(f"Error: {exc}")

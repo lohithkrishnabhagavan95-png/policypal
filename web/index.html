@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PolicyPal</title>
+  <meta name="description" content="Ask questions about your policy documents and see the exact clause behind each answer.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#ask"><img src="icon.svg" alt="" width="28" height="28">PolicyPal</a>
+    <nav aria-label="Screens">
+      <a href="#ask">Ask</a>
+      <a href="#documents">Documents</a>
+      <a href="#reports">Reports</a>
+    </nav>
+    <p class="model" id="model"></p>
+  </header>
+
+  <p class="notice" id="problem" role="alert" hidden></p>
+
+  <main id="main" tabindex="-1">
+    <section id="screen-ask" hidden>
+      <form id="ask-form" class="composer">
+        <h1><label for="question">What do you want to know about your policy?</label></h1>
+        <div class="field">
+          <textarea id="question" rows="1" maxlength="2000" placeholder="Type a question in your own words"></textarea>
+          <button class="primary" id="ask-button">Ask</button>
+        </div>
+        <ul class="examples" id="examples" aria-label="Example questions"></ul>
+      </form>
+
+      <figure class="route">
+        <div id="route"></div>
+        <figcaption id="route-status" role="status">Every answer takes this route. Weak passages and unsupported answers are sent back for another try.</figcaption>
+      </figure>
+
+      <p class="notice" id="ask-error" role="alert" hidden></p>
+
+      <div class="result" id="result" hidden>
+        <article class="answer" aria-labelledby="asked">
+          <h2 id="asked" tabindex="-1"></h2>
+          <p class="verdict" id="verdict"></p>
+          <div class="prose" id="answer"></div>
+          <button class="quiet" id="copy">Copy answer</button>
+        </article>
+        <aside class="evidence" id="evidence" aria-label="Evidence"></aside>
+      </div>
+    </section>
+
+    <section id="screen-documents" hidden>
+      <h1>Documents</h1>
+      <p class="lede">PolicyPal answers from these PDFs. They stay on this computer, but the passages it reads are sent to your language model.</p>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="application/pdf,.pdf" multiple>
+        <strong>Add PDFs</strong>
+        <span>Choose files or drop them here, up to 25 MB each</span>
+      </label>
+      <p class="status-line" id="doc-status" role="status"></p>
+      <ul class="library" id="library"></ul>
+    </section>
+
+    <section id="screen-reports" hidden>
+      <h1>Reports</h1>
+      <p class="lede" id="report-lede"></p>
+      <div id="report-body" hidden>
+        <figure class="route">
+          <div id="report-route"></div>
+          <figcaption>How often each step ran, across every question.</figcaption>
+        </figure>
+        <dl class="figures" id="figures"></dl>
+        <div class="table-head">
+          <h2>Questions asked</h2>
+          <a href="/report.html" target="_blank" rel="noopener">Open printable report</a>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Questions asked">
+          <table><thead><tr id="table-heads"></tr></thead><tbody id="table-rows"></tbody></table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p>This deletes the PDF from your data folder. PolicyPal keeps no other copy.</p>
+      <menu>
+        <button value="cancel">Keep it</button>
+        <button value="remove" class="danger">Remove</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -16,7 +16,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from ragas import EvaluationDataset, RunConfig, evaluate
 from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness
 
-from src.graph import answer as corrective_rag
+from src.graph import answer
 from src.ingest import get_retriever
 from src.llm import ConfigError, get_chat_model, get_embeddings
 from src.nodes import format_context
@@ -35,6 +35,11 @@ def naive_rag(question: str) -> dict:
         ]
     )
     return {"answer": out.text(), "contexts": [d.page_content for d in docs]}
+
+
+def corrective_rag(question: str) -> dict:
+    result = answer(question)
+    return {"answer": result["answer"], "contexts": [p["text"] for p in result["passages"]]}
 
 
 def score(label: str, fn, items: list[dict]) -> dict:

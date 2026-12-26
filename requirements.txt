@@ -13,7 +13,6 @@ python-dotenv==1.2.5
 pydantic==2.14.4
 fastapi==0.168.5
 uvicorn==0.58.0
-streamlit==1.69.0
 ragas==0.3.9
 
 # LLM providers (all installed, so LLM_PROVIDER is the only switch)

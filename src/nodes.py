@@ -29,6 +29,7 @@ class GraphState(TypedDict, total=False):
     retries: int
     web_used: bool
     grounded: bool
+    checked: bool  # False if the answer grader itself failed
     path: List[str]  # node trail, for the demo + reporting
 
 
@@ -39,18 +40,20 @@ def retrieve(state: GraphState) -> GraphState:
 
 def grade_documents(state: GraphState) -> GraphState:
     grader = get_chat_model().with_structured_output(DocGrade)
-    kept: List[Document] = []
-    for d in state["documents"]:
-        msg = [
+    prompts = [
+        [
             SystemMessage(DOC_GRADER_SYSTEM),
             HumanMessage(f"Question: {state['original_question']}\n\nDocument:\n{d.page_content}"),
         ]
-        try:
-            if grader.invoke(msg).relevant:
-                kept.append(d)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Document grader failed, keeping the document: %s", exc)
-            kept.append(d)
+        for d in state["documents"]
+    ]
+    kept: List[Document] = []
+    # Graded in parallel: one slow call per passage is most of the wait otherwise.
+    for doc, grade in zip(state["documents"], grader.batch(prompts, return_exceptions=True)):
+        if not isinstance(grade, DocGrade):
+            log.warning("Document grader failed, keeping the document: %s", grade)
+        if not isinstance(grade, DocGrade) or grade.relevant:
+            kept.append(doc)
     return {"documents": kept, "path": state.get("path", []) + ["grade_documents"]}
 
 
@@ -121,7 +124,7 @@ def generate(state: GraphState) -> GraphState:
 def grade_answer(state: GraphState) -> GraphState:
     path = state.get("path", []) + ["grade_answer"]
     if not state.get("documents"):
-        return {"grounded": True, "path": path}  # the fixed "could not find" reply claims nothing
+        return {"grounded": True, "checked": True, "path": path}  # the fixed "could not find" reply claims nothing
     grader = get_chat_model().with_structured_output(AnswerGrade)
     context = format_context(state["documents"])
     try:
@@ -131,16 +134,18 @@ def grade_answer(state: GraphState) -> GraphState:
                 HumanMessage(f"Documents:\n{context}\n\nAnswer:\n{state['generation']}"),
             ]
         ).grounded
+        checked = True
     except Exception as exc:  # noqa: BLE001
         log.warning("Answer grader failed, treating the answer as grounded: %s", exc)
-        grounded = True
+        grounded, checked = True, False
     if not grounded and state.get("retries", 0) < MAX_RETRIES:
-        return {"grounded": False, "path": path}
+        return {"grounded": False, "checked": checked, "path": path}
     if not grounded:
         return {
             "generation": state["generation"]
             + "\n\n(Note: this answer may not be fully supported by the documents.)",
             "grounded": False,
+            "checked": checked,
             "path": path,
         }
-    return {"grounded": True, "path": path}
+    return {"grounded": True, "checked": checked, "path": path}

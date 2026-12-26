@@ -1,12 +1,14 @@
 """Check every route through the graph with a fake LLM and retriever (no key, no network).
 
-    python -m tests.test_graph
+    python -m tests
 """
 import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from langchain_core.documents import Document
+from langchain_core.runnables import RunnableLambda
 
 from src import nodes
 from src.graph import answer
@@ -29,10 +31,11 @@ class FakeLLM:
                 return schema(relevant=self.relevant)
             return schema(grounded=self.grounded.pop(0))
 
-        return SimpleNamespace(invoke=grade)
+        return RunnableLambda(grade)
 
 
-def run(**kwargs):
+@contextmanager
+def fakes(**kwargs):
     llm = FakeLLM(**kwargs)
     retriever = SimpleNamespace(invoke=lambda _q: [DOC])
     with (
@@ -40,6 +43,11 @@ def run(**kwargs):
         patch.object(nodes, "get_retriever", lambda *a, **k: retriever),
         patch.dict(os.environ, {"TAVILY_API_KEY": ""}),
     ):
+        yield
+
+
+def run(**kwargs):
+    with fakes(**kwargs):
         return answer("What is the deductible?")
 
 
@@ -76,16 +84,5 @@ def test_no_relevant_docs_falls_back_without_key():
 def test_grader_errors_fail_safe():
     r = run(grader_error=True)
     assert r["path"] == TRY + ANSWER and r["grounded"]
+    assert not r["checked"]  # so the page doesn't claim the answer was verified
 
-
-if __name__ == "__main__":
-    failed = 0
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            try:
-                fn()
-                print("ok  ", name)
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                print("FAIL", name, "-", type(exc).__name__, exc)
-    raise SystemExit(failed)

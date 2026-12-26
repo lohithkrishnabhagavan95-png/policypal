@@ -56,6 +56,11 @@ def get_chat_model():
     raise ConfigError(f"Unknown LLM_PROVIDER {PROVIDER!r}. Use groq, google or ollama.")
 
 
+def model_name() -> str:
+    model = get_chat_model()
+    return getattr(model, "model_name", None) or model.model.removeprefix("models/")
+
+
 @lru_cache(maxsize=1)
 def get_embeddings():
     """Local HuggingFace embeddings (no API key, no cost)."""
