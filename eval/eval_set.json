@@ -1,0 +1,7 @@
+[
+  {"question": "What is the coverage limit for the policy?", "ground_truth": "Replace with the real answer from your document."},
+  {"question": "What is excluded from coverage?", "ground_truth": "Replace with the real answer from your document."},
+  {"question": "How do I file a claim and what is the deadline?", "ground_truth": "Replace with the real answer from your document."},
+  {"question": "What is the deductible?", "ground_truth": "Replace with the real answer from your document."},
+  {"question": "Who is eligible under this policy?", "ground_truth": "Replace with the real answer from your document."}
+]
