@@ -31,12 +31,14 @@ REWRITE_SYSTEM = (
 
 GENERATE_SYSTEM = (
     "You are PolicyPal, a careful assistant. Answer the question using ONLY the provided "
-    "context. Cite the source for each fact as [source: <file> p.<page>]. If the context does "
+    "context. After each fact, cite its source by copying the [source: ...] tag that precedes "
+    "the passage you used. If the context does "
     "not contain the answer, say you could not find it in the documents — do not invent facts."
 )
 
 ANSWER_GRADER_SYSTEM = (
     "You check whether an answer is fully grounded in the provided documents. Answer true only "
     "if every factual claim is supported by the documents. Hallucinated or unsupported claims "
-    "mean false."
+    "mean false. An answer that only says the information could not be found makes no factual "
+    "claims, so it is grounded."
 )

@@ -1,25 +1,25 @@
-langgraph>=0.2.50
-langchain>=0.3.0
-langchain-community>=0.3.0
-langchain-core>=0.3.0
-langchain-chroma>=0.1.4
-langchain-huggingface>=0.1.0
-langchain-text-splitters>=0.3.0
-chromadb>=0.5.0
-sentence-transformers>=3.0.0
-pypdf>=5.0.0
-python-dotenv>=1.0.0
-pydantic>=2.7.0
-fastapi>=0.115.0
-uvicorn>=0.30.0
-streamlit>=1.38.0
-ragas>=0.2.0
-datasets>=3.0.0
+# Tested together on Python 3.11
+langgraph==0.6.11
+langchain==0.3.30
+langchain-community==0.3.31
+langchain-core==0.3.86
+langchain-chroma==0.2.6
+langchain-huggingface==0.3.1
+langchain-text-splitters==0.3.11
+chromadb==1.5.9
+sentence-transformers==5.7.0
+pypdf==7.4.2
+python-dotenv==1.2.5
+pydantic==2.14.4
+fastapi==0.168.5
+uvicorn==0.58.0
+streamlit==1.69.0
+ragas==0.3.9
 
-# --- choose ONE LLM provider (uncomment what you use) ---
-langchain-groq>=0.2.0
-# langchain-google-genai>=2.0.0
-# langchain-ollama>=0.2.0
+# LLM providers (all installed, so LLM_PROVIDER is the only switch)
+langchain-groq==0.3.8
+langchain-google-genai==2.1.12
+langchain-ollama==0.3.10
 
-# --- optional: web-search fallback ---
-tavily-python>=0.5.0
+# Web-search fallback (only used if TAVILY_API_KEY is set)
+tavily-python==0.8.5

@@ -9,6 +9,7 @@ from functools import lru_cache
 
 from langgraph.graph import StateGraph, START, END
 
+from src.llm import ConfigError
 from src.nodes import (
     GraphState,
     MAX_RETRIES,
@@ -18,6 +19,7 @@ from src.nodes import (
     web_search,
     generate,
     grade_answer,
+    source_label,
 )
 
 
@@ -63,34 +65,33 @@ def build_graph():
     return g.compile()
 
 
-def answer(question: str) -> dict:
-    """Run the graph once and return a clean result dict."""
-    graph = build_graph()
-    final = graph.invoke(
-        {"question": question, "original_question": question, "retries": 0, "path": []}
-    )
+def answer(question: str, on_step=None) -> dict:
+    """Run the graph once and return a clean result dict.
+
+    on_step, if given, is called with the node path so far after each node finishes.
+    """
+    final = {"question": question, "original_question": question, "retries": 0, "path": []}
+    for final in build_graph().stream(final, stream_mode="values"):
+        if on_step and final["path"]:
+            on_step(final["path"])
     docs = final.get("documents", [])
-    sources = sorted(
-        {
-            f"{__import__('os').path.basename(str(d.metadata.get('source','?')))} "
-            f"p.{d.metadata.get('page','?')}"
-            for d in docs
-        }
-    )
     return {
         "answer": final.get("generation", ""),
-        "sources": sources,
-        "path": final.get("path", []),
+        "sources": sorted({source_label(d) for d in docs}),
+        "contexts": [d.page_content for d in docs],
+        "path": final["path"],
         "web_used": final.get("web_used", False),
-        "retries": final.get("retries", 0),
+        "retries": final["retries"],
         "grounded": final.get("grounded", True),
     }
 
 
 if __name__ == "__main__":
     import sys
-
-    q = " ".join(sys.argv[1:]) or "What does this policy cover?"
     from pprint import pprint
 
-    pprint(answer(q))
+    try:
+        result = answer(" ".join(sys.argv[1:]) or "What does this policy cover?")
+        pprint({k: v for k, v in result.items() if k != "contexts"})
+    except ConfigError as exc:
+        sys.exit(f"Error: {exc}")

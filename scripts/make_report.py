@@ -4,11 +4,12 @@
     # writes reports/report.html
 """
 import os
-import statistics as stats
+import textwrap
 from collections import Counter
 from datetime import datetime
+from html import escape
 
-from src.reporting import read_log
+from src.reporting import read_log, summarize
 
 OUT_DIR = os.getenv("REPORT_DIR", "reports")
 OUT_FILE = os.path.join(OUT_DIR, "report.html")
@@ -16,6 +17,12 @@ OUT_FILE = os.path.join(OUT_DIR, "report.html")
 
 def _pct(n, d):
     return f"{(100 * n / d):.0f}%" if d else "—"
+
+
+def _status(r):
+    if r.get("error"):
+        return "error"
+    return "ok" if r.get("grounded", True) else "ungrounded"
 
 
 def build():
@@ -27,12 +34,8 @@ def build():
         print(f"No data yet. Wrote empty report to {OUT_FILE}.")
         return
 
-    n = len(rows)
-    lats = [r["latency_ms"] for r in rows if r.get("latency_ms") is not None]
-    rewrites = sum(1 for r in rows if r.get("retries", 0) > 0)
-    web = sum(1 for r in rows if r.get("web_used"))
-    ungrounded = sum(1 for r in rows if not r.get("grounded", True))
-    errors = sum(1 for r in rows if r.get("error"))
+    s = summarize(rows)
+    n = s["count"]
     node_counts = Counter(node for r in rows for node in r.get("path", []))
 
     def card(label, value):
@@ -44,12 +47,12 @@ def build():
     cards = "".join(
         [
             card("Queries", n),
-            card("Median latency", f"{stats.median(lats):.0f} ms" if lats else "—"),
-            card("p95 latency", f"{sorted(lats)[int(0.95*len(lats))-1]:.0f} ms" if lats else "—"),
-            card("Triggered a rewrite", _pct(rewrites, n)),
-            card("Used web fallback", _pct(web, n)),
-            card("Flagged ungrounded", _pct(ungrounded, n)),
-            card("Errors", _pct(errors, n)),
+            card("Median latency", f"{s['median_ms'] / 1000:.1f} s"),
+            card("p95 latency", f"{s['p95_ms'] / 1000:.1f} s"),
+            card("Triggered a rewrite", _pct(s["rewrites"], n)),
+            card("Used web fallback", _pct(s["web"], n)),
+            card("Flagged ungrounded", _pct(s["ungrounded"], n)),
+            card("Errors", s["errors"]),
         ]
     )
 
@@ -60,18 +63,19 @@ def build():
 
     recent = "".join(
         f"<tr><td>{r['ts'][:19].replace('T',' ')}</td>"
-        f"<td>{(r['question'][:70] + '…') if len(r['question'])>70 else r['question']}</td>"
+        f"<td>{escape(textwrap.shorten(r['question'], 90, placeholder='…'))}</td>"
         f"<td>{r.get('latency_ms','')}</td>"
         f"<td>{'yes' if r.get('retries',0)>0 else ''}</td>"
         f"<td>{'yes' if r.get('web_used') else ''}</td>"
-        f"<td>{'' if r.get('grounded',True) else 'FLAG'}</td></tr>"
+        f"<td>{_status(r)}</td></tr>"
         for r in rows[-20:][::-1]
     )
 
-    html = f"""<!doctype html><html><head><meta charset="utf-8">
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PolicyPal — LLMOps report</title>
 <style>
- body{{font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:2rem;color:#1a1a1a;background:#fafafa}}
+ body{{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#1a1a1a;background:#fafafa}}
  h1{{margin-bottom:.2rem}} .sub{{color:#666;margin-top:0}}
  .cards{{display:flex;flex-wrap:wrap;gap:1rem;margin:1.5rem 0}}
  .card{{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:1rem 1.2rem;min-width:140px}}
@@ -87,7 +91,7 @@ def build():
 <table><tr><th>Node</th><th>Total calls</th><th>Avg per query</th></tr>{node_rows}</table>
 <h2>Last 20 queries</h2>
 <table><tr><th>Time (UTC)</th><th>Question</th><th>Latency (ms)</th><th>Rewrote</th>
-<th>Web</th><th>Grounding</th></tr>{recent}</table>
+<th>Web</th><th>Status</th></tr>{recent}</table>
 </body></html>"""
 
     with open(OUT_FILE, "w", encoding="utf-8") as fh:

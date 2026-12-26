@@ -1,4 +1,5 @@
 """The individual graph nodes. Each takes the state dict and returns updates."""
+import logging
 import os
 from typing import List, TypedDict
 
@@ -17,6 +18,7 @@ from src.prompts import (
 )
 
 MAX_RETRIES = 2
+log = logging.getLogger(__name__)
 
 
 class GraphState(TypedDict, total=False):
@@ -26,15 +28,12 @@ class GraphState(TypedDict, total=False):
     generation: str
     retries: int
     web_used: bool
+    grounded: bool
     path: List[str]  # node trail, for the demo + reporting
 
 
-def _retriever():
-    return get_retriever(k=int(os.getenv("RETRIEVE_K", "4")))
-
-
 def retrieve(state: GraphState) -> GraphState:
-    docs = _retriever().invoke(state["question"])
+    docs = get_retriever().invoke(state["question"])
     return {"documents": docs, "path": state.get("path", []) + ["retrieve"]}
 
 
@@ -44,23 +43,24 @@ def grade_documents(state: GraphState) -> GraphState:
     for d in state["documents"]:
         msg = [
             SystemMessage(DOC_GRADER_SYSTEM),
-            HumanMessage(f"Question: {state['question']}\n\nDocument:\n{d.page_content}"),
+            HumanMessage(f"Question: {state['original_question']}\n\nDocument:\n{d.page_content}"),
         ]
         try:
             if grader.invoke(msg).relevant:
                 kept.append(d)
-        except Exception:
-            kept.append(d)  # on grader failure, don't drop the doc
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Document grader failed, keeping the document: %s", exc)
+            kept.append(d)
     return {"documents": kept, "path": state.get("path", []) + ["grade_documents"]}
 
 
 def rewrite_query(state: GraphState) -> GraphState:
-    model = get_chat_model(temperature=0.0)
+    model = get_chat_model()
     out = model.invoke(
         [SystemMessage(REWRITE_SYSTEM), HumanMessage(state["question"])]
     )
     return {
-        "question": out.content.strip(),
+        "question": out.text().strip() or state["question"],
         "retries": state.get("retries", 0) + 1,
         "path": state.get("path", []) + ["rewrite_query"],
     }
@@ -73,11 +73,15 @@ def web_search(state: GraphState) -> GraphState:
         return {"web_used": False, "path": path}
     from langchain_community.tools.tavily_search import TavilySearchResults
 
-    results = TavilySearchResults(max_results=3).invoke({"query": state["question"]})
-    web_docs = [
-        Document(page_content=r["content"], metadata={"source": r.get("url", "web")})
-        for r in results
-    ]
+    try:
+        results = TavilySearchResults(max_results=3).invoke({"query": state["question"]})
+        web_docs = [
+            Document(page_content=r["content"], metadata={"source": r.get("url", "web")})
+            for r in results
+        ]
+    except Exception as exc:  # noqa: BLE001 (Tavily returns a string on failure, which also lands here)
+        log.warning("Web search failed, continuing without it: %s", exc)
+        return {"web_used": False, "path": path}
     return {
         "documents": state.get("documents", []) + web_docs,
         "web_used": True,
@@ -85,13 +89,16 @@ def web_search(state: GraphState) -> GraphState:
     }
 
 
-def _format_context(docs: List[Document]) -> str:
-    blocks = []
-    for d in docs:
-        src = os.path.basename(str(d.metadata.get("source", "unknown")))
-        page = d.metadata.get("page", "?")
-        blocks.append(f"[source: {src} p.{page}]\n{d.page_content}")
-    return "\n\n---\n\n".join(blocks)
+def source_label(doc: Document) -> str:
+    """'policy.pdf p.3' for a PDF chunk (pypdf pages are 0-based), the full URL for a web result."""
+    source = str(doc.metadata.get("source", "unknown"))
+    if "page" not in doc.metadata:
+        return source
+    return f"{os.path.basename(source)} p.{doc.metadata['page'] + 1}"
+
+
+def format_context(docs: List[Document]) -> str:
+    return "\n\n---\n\n".join(f"[source: {source_label(d)}]\n{d.page_content}" for d in docs)
 
 
 def generate(state: GraphState) -> GraphState:
@@ -101,19 +108,22 @@ def generate(state: GraphState) -> GraphState:
             "generation": "I could not find an answer to that in the provided documents.",
             "path": state.get("path", []) + ["generate"],
         }
-    context = _format_context(docs)
+    context = format_context(docs)
     out = get_chat_model().invoke(
         [
             SystemMessage(GENERATE_SYSTEM),
-            HumanMessage(f"Context:\n{context}\n\nQuestion: {state['question']}"),
+            HumanMessage(f"Context:\n{context}\n\nQuestion: {state['original_question']}"),
         ]
     )
-    return {"generation": out.content, "path": state.get("path", []) + ["generate"]}
+    return {"generation": out.text(), "path": state.get("path", []) + ["generate"]}
 
 
 def grade_answer(state: GraphState) -> GraphState:
+    path = state.get("path", []) + ["grade_answer"]
+    if not state.get("documents"):
+        return {"grounded": True, "path": path}  # the fixed "could not find" reply claims nothing
     grader = get_chat_model().with_structured_output(AnswerGrade)
-    context = _format_context(state.get("documents", []))
+    context = format_context(state["documents"])
     try:
         grounded = grader.invoke(
             [
@@ -121,9 +131,9 @@ def grade_answer(state: GraphState) -> GraphState:
                 HumanMessage(f"Documents:\n{context}\n\nAnswer:\n{state['generation']}"),
             ]
         ).grounded
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Answer grader failed, treating the answer as grounded: %s", exc)
         grounded = True
-    path = state.get("path", []) + ["grade_answer"]
     if not grounded and state.get("retries", 0) < MAX_RETRIES:
         return {"grounded": False, "path": path}
     if not grounded:

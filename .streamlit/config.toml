@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#1f5f5b"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+# Local only: the app has no login, so do not expose it to the network.
+address = "localhost"

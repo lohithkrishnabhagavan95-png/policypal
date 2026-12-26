@@ -1,78 +1,90 @@
 """Compare naive RAG vs the self-correcting graph with RAGAS.
 
-    python -m eval.run_eval
+    python -m eval.run_eval             # the full set
+    python -m eval.run_eval --limit 3   # quick smoke test
 
-Fill eval/eval_set.json with real question/ground_truth pairs from YOUR documents first.
-Prints a table you can paste into the README's Results section.
+eval_set.json matches eval/sample_policy.pdf. If you index your own PDFs, replace the pairs.
+The configured LLM_PROVIDER is also the judge.
 """
+import argparse
 import json
-import os
+import math
+import statistics
+from pathlib import Path
 
-from datasets import Dataset
-from ragas import evaluate
-from ragas.metrics import (
-    answer_relevancy,
-    faithfulness,
-    context_precision,
-    context_recall,
-)
 from langchain_core.messages import HumanMessage, SystemMessage
+from ragas import EvaluationDataset, RunConfig, evaluate
+from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness
 
+from src.graph import answer as corrective_rag
 from src.ingest import get_retriever
-from src.llm import get_chat_model
+from src.llm import ConfigError, get_chat_model, get_embeddings
+from src.nodes import format_context
 from src.prompts import GENERATE_SYSTEM
-from src.graph import answer as graph_answer
-from src.nodes import _format_context
 
 METRICS = [faithfulness, answer_relevancy, context_precision, context_recall]
 
 
 def naive_rag(question: str) -> dict:
-    """Plain retrieve-then-generate, no grading/rewrite/fallback — the baseline."""
+    """Plain retrieve-then-generate, no grading/rewrite/fallback: the baseline."""
     docs = get_retriever().invoke(question)
     out = get_chat_model().invoke(
         [
             SystemMessage(GENERATE_SYSTEM),
-            HumanMessage(f"Context:\n{_format_context(docs)}\n\nQuestion: {question}"),
+            HumanMessage(f"Context:\n{format_context(docs)}\n\nQuestion: {question}"),
         ]
     )
-    return {"answer": out.content, "contexts": [d.page_content for d in docs]}
+    return {"answer": out.text(), "contexts": [d.page_content for d in docs]}
 
 
-def corrective_rag(question: str) -> dict:
-    res = graph_answer(question)
-    docs = get_retriever().invoke(question)  # contexts for scoring
-    return {"answer": res["answer"], "contexts": [d.page_content for d in docs]}
-
-
-def build_dataset(fn, items):
-    rows = {"question": [], "answer": [], "contexts": [], "ground_truth": []}
-    for it in items:
-        r = fn(it["question"])
-        rows["question"].append(it["question"])
-        rows["answer"].append(r["answer"])
-        rows["contexts"].append(r["contexts"])
-        rows["ground_truth"].append(it["ground_truth"])
-    return Dataset.from_dict(rows)
+def score(label: str, fn, items: list[dict]) -> dict:
+    """Answer every question with fn, then return {metric: (mean, number scored)}."""
+    samples = []
+    for i, item in enumerate(items, 1):
+        print(f"[{label}] answering {i}/{len(items)}", flush=True)
+        result = fn(item["question"])
+        samples.append(
+            {
+                "user_input": item["question"],
+                "response": result["answer"],
+                "retrieved_contexts": result["contexts"] or ["(no relevant context found)"],
+                "reference": item["ground_truth"],
+            }
+        )
+    scores = evaluate(
+        EvaluationDataset.from_list(samples),
+        metrics=METRICS,
+        llm=get_chat_model(),
+        embeddings=get_embeddings(),
+        run_config=RunConfig(timeout=600, max_workers=2),  # gentle on free-tier rate limits
+    )
+    out = {}
+    for m in METRICS:
+        valid = [v for v in scores[m.name] if v is not None and not math.isnan(v)]
+        out[m.name] = (statistics.mean(valid) if valid else math.nan, len(valid))
+    return out
 
 
 def main():
-    path = os.path.join("eval", "eval_set.json")
-    items = json.load(open(path, encoding="utf-8"))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--limit", type=int, help="only use the first N questions")
+    args = parser.parse_args()
+    items = json.loads(Path(__file__).with_name("eval_set.json").read_text(encoding="utf-8"))
+    items = items[: args.limit]
 
-    print("Evaluating NAIVE RAG baseline…")
-    naive = evaluate(build_dataset(naive_rag, items), metrics=METRICS)
-    print("Evaluating CORRECTIVE (self-correcting) RAG…")
-    corrective = evaluate(build_dataset(corrective_rag, items), metrics=METRICS)
+    naive = score("naive", naive_rag, items)
+    corrective = score("self-correcting", corrective_rag, items)
 
-    print("\n=== RESULTS (higher is better) ===")
-    print(f"{'metric':<20}{'naive':>10}{'corrective':>14}")
-    for m in METRICS:
-        name = m.name
-        nv, cv = naive[name], corrective[name]
-        print(f"{name:<20}{nv:>10.3f}{cv:>14.3f}")
-    print("\nPaste these into README.md -> Results.")
+    print("\n=== RESULTS (higher is better; n = questions the judge could score) ===")
+    print(f"{'metric':<20}{'naive':>8}{'n':>5}{'self-correcting':>18}{'n':>5}")
+    for name in naive:
+        (nv, nn), (cv, cn) = naive[name], corrective[name]
+        print(f"{name:<20}{nv:>8.3f}{nn:>5}{cv:>18.3f}{cn:>5}")
+    print("\nPaste a full run into README.md -> Results.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ConfigError as exc:
+        raise SystemExit(f"Error: {exc}")

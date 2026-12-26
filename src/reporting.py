@@ -1,7 +1,7 @@
 """Lightweight LLMOps observability.
 
-Every query is appended as one JSON line to logs/queries.jsonl with latency, token
-usage, the path the graph took, and whether a retry / web fallback / hallucination-flag
+Every query is appended as one JSON line to logs/queries.jsonl with its latency,
+the path the graph took, and whether a retry / web fallback / hallucination-flag
 fired. scripts/make_report.py turns this log into an HTML report.
 
 Wrap a query like:
@@ -12,10 +12,16 @@ Wrap a query like:
         rec.attach(result)
 """
 import json
+import math
 import os
+import statistics
 import time
 import contextlib
 from datetime import datetime, timezone
+
+from dotenv import load_dotenv
+
+load_dotenv()
 
 LOG_DIR = os.getenv("LOG_DIR", "logs")
 LOG_FILE = os.path.join(LOG_DIR, "queries.jsonl")
@@ -64,3 +70,17 @@ def read_log():
         return []
     with open(LOG_FILE, encoding="utf-8") as fh:
         return [json.loads(line) for line in fh if line.strip()]
+
+
+def summarize(rows: list[dict]) -> dict:
+    """The headline numbers, shared by the Streamlit tab and the HTML report."""
+    lats = sorted(r["latency_ms"] for r in rows if r.get("latency_ms") is not None)
+    return {
+        "count": len(rows),
+        "median_ms": statistics.median(lats) if lats else 0,
+        "p95_ms": lats[math.ceil(0.95 * len(lats)) - 1] if lats else 0,  # nearest rank
+        "rewrites": sum(r.get("retries", 0) > 0 for r in rows),
+        "web": sum(bool(r.get("web_used")) for r in rows),
+        "ungrounded": sum(not r.get("grounded", True) for r in rows),
+        "errors": sum(bool(r.get("error")) for r in rows),
+    }
